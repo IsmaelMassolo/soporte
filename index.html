@@ -19,7 +19,7 @@ nav button{flex:1;border:0}nav .on{background:var(--ac);color:#fff}
 #add{position:fixed;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));width:62px;height:62px;border-radius:50%;font-size:32px;padding:0}
 dialog{width:min(94vw,500px);border:0;border-radius:16px;background:var(--bg);color:var(--tx)}
 menu{display:flex;gap:8px;padding:0;margin:0}menu button{flex:1}
-.op button{margin:0 6px 6px 0}details{margin-bottom:8px}label{font-size:13px;color:var(--mu)}
+.dd{position:relative}.dd label{display:block}.ddl{position:absolute;left:0;right:0;top:100%;margin-top:-8px;max-height:38vh;overflow:auto;background:var(--card);border:1px solid #8886;border-radius:10px;z-index:5;box-shadow:0 6px 16px #0004}.ddl div{padding:12px;border-bottom:1px solid #8883}.ddl div:active{background:var(--ac);color:#fff}details{margin-bottom:8px}label{font-size:13px;color:var(--mu)}
 </style></head><body>
 <header><h1>Soporte IT</h1><button id="st" class="p">Ajustes</button></header>
 <main><details><summary>Filtros y búsqueda</summary><form id="fil"></form></details><p id="cant"></p><div id="list"></div></main>
@@ -29,27 +29,30 @@ menu{display:flex;gap:8px;padding:0;margin:0}menu button{flex:1}
 <script>
 const $=s=>document.querySelector(s);
 const get=(k,d)=>JSON.parse(localStorage.getItem(k))??d, set=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
-let tab='Pendiente', busy=false, msg='';
+let F={}, tab='Pendiente', busy=false, msg='';
 const uid=()=>'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,8), ahora=()=>new Date().toISOString();
 const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fecha=d=>d?new Date(d).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}):'';
 const plano=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const data=()=>get('data',{listas:{},registros:[],visitas:[],notas:[]});
 const lista=n=>data().listas[n]||[];
-const sel=(name,n)=>`<label>${n}<select name="${name}">${lista(n).map(x=>`<option>${esc(x)}</option>`).join('')}</select></label>`;
-// campo con buscador: solo acepta valores de la lista
-const pick=(name,n,req)=>`<label>${n}<input name="${name}" data-l="${n}" autocomplete="off" placeholder="Escribí para buscar" ${req?'required':''}></label><div class="op"></div>`;
+const sel=(name,n,t)=>`<label>${t||n}<select name="${name}">${lista(n).map(x=>`<option>${esc(x)}</option>`).join('')}</select></label>`;
+// campo con lista desplegable que filtra al escribir; solo acepta opciones de la lista
+const pick=(name,n,req)=>`<div class="dd"><label>${n}<input name="${name}" data-l="${n}" autocomplete="off" placeholder="Tocá y elegí, o escribí para buscar" ${req?'required':''}></label><div class="ddl" hidden></div></div>`;
 function sugerir(i){
-  const l=lista(i.dataset.l), q=plano(i.value), ok=l.includes(i.value);
-  i.setCustomValidity(!i.value||ok?'':'Elegí una opción de la lista');
-  i.parentElement.nextElementSibling.innerHTML=ok?'':l.filter(x=>plano(x).includes(q)).slice(0,8).map(x=>`<button type="button">${esc(x)}</button>`).join('');
+  const l=lista(i.dataset.l), q=plano(i.value), box=i.closest('.dd').querySelector('.ddl');
+  i.setCustomValidity(!i.value||l.includes(i.value)?'':'Elegí una opción de la lista');
+  box.innerHTML=l.filter(x=>plano(x).includes(q)).map(x=>`<div role="option">${esc(x)}</div>`).join('')||'<div>Sin resultados. Agregalo en la hoja Listas</div>';
+  box.hidden=false;
 }
-document.addEventListener('input',e=>{if(e.target.dataset.l)sugerir(e.target)});
-document.addEventListener('focusin',e=>{if(e.target.dataset.l)sugerir(e.target)});
+document.addEventListener('input',e=>{if(e.target.dataset?.l)sugerir(e.target)});
+document.addEventListener('focusin',e=>{if(e.target.dataset?.l)sugerir(e.target)});
 document.addEventListener('click',e=>{
-  const c=e.target.closest('.op');if(!c||e.target.tagName!=='BUTTON')return;
-  const i=c.previousElementSibling.querySelector('input');i.value=e.target.textContent;sugerir(i);render();
+  const o=e.target.closest('.ddl [role=option]');if(!o)return;
+  const dd=o.closest('.dd'),i=dd.querySelector('input');
+  i.value=o.textContent;i.setCustomValidity('');dd.querySelector('.ddl').hidden=true;
 });
+document.addEventListener('pointerdown',e=>document.querySelectorAll('.ddl').forEach(b=>{if(!b.closest('.dd').contains(e.target))b.hidden=true}));
 
 function estado(){ // datos del Sheet + lo que falta enviar
   const d=data(), R=d.registros.map(r=>({...r})), V=d.visitas.map(v=>({...v})), N=[...d.notas];
@@ -67,7 +70,7 @@ function estado(){ // datos del Sheet + lo que falta enviar
   return {R,V,N};
 }
 function render(){
-  const {R,V,N}=estado(), n=get('cola',[]).length, f=Object.fromEntries(new FormData($('#fil')));
+  const {R,V,N}=estado(), n=get('cola',[]).length, f=F;
   $('#st').textContent=n?`${n} por enviar`:msg||'Sincronizar';
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
   const cuando=r=>tab==='nota'?r.fecha:tab==='Cerrado'?r.cerrado:r.recibido;
@@ -75,8 +78,8 @@ function render(){
   let L=tab==='nota'?N:R.filter(r=>(r.estado==='Cerrado')===(tab==='Cerrado'));
   L=L.filter(r=>{
     const dia=new Date(cuando(r)).toLocaleDateString('sv');
-    return ['area','categoria','tipo','solicitante','estado','resultado','prioridad','cerro'].every(k=>tab==='nota'||!f[k]||f[k]==='Todos'||r[k]===f[k])
-      &&(!f.ini||dia>=f.ini)&&(!f.fin||dia<=f.fin)&&plano(Object.values(r).join(' ')).includes(plano(f.q||''));
+    const txt=tab==='nota'?Object.values(r):[r.area,r.solicitante,r.categoria,r.equipo,r.problema,r.cerro];
+    return (!f.ini||dia>=f.ini)&&(!f.fin||dia<=f.fin)&&plano(txt.join(' ')).includes(plano(f.q||''));
   });
   L.sort((a,b)=>tab==='Pendiente'?pos(a)-pos(b)||new Date(a.recibido)-new Date(b.recibido):new Date(cuando(b))-new Date(cuando(a)));
   $('#cant').textContent=`${L.length} registro(s)`;
@@ -91,10 +94,7 @@ function render(){
     const vis=vs.map((v,i)=>`<small><b>Visita ${i+1}</b>${quien(v.tecnico)}: ${fecha(v.desde)} a ${v.hasta?fecha(v.hasta)+' ('+hs(v.desde,v.hasta)+')':'(en curso)'}
 ${esc(v.trabajo)}${v.quedo?' → '+esc(v.quedo):''}</small>`).join('');
     return h+`<article class="${['Alta','Media','Baja'][Math.min(pos(r),2)]||''}" data-id="${esc(r.id)}"><b>${esc(r.area)}</b>
-${esc(r.problema)}<small>Estado: ${esc(r.estado)}
-Tipo: ${esc(r.tipo)}
-Categoría: ${esc(r.categoria)}
-Prioridad: ${esc(r.prioridad)}
+${esc(r.problema)}<small>Categoría: ${esc(r.categoria)}
 Solicitante: ${esc(r.solicitante)||'sin dato'}${r.equipo?'\nEquipo: '+esc(r.equipo):''}
 Recibida ${fecha(r.recibido)}${quien(r.cargo)}</small>${vis}${r.cerrado?`<small><b>Cerrada ${fecha(r.cerrado)}${quien(r.cerro)}</b>
 Resultado: ${esc(r.resultado)}
@@ -102,16 +102,10 @@ Solución: ${esc(r.solucion)}
 Tiempo desde el pedido: ${hs(r.recibido,r.cerrado)}</small>`:''}</article>`;
   }).join('');
 }
-const cerraron=()=>[...new Set(data().registros.map(r=>r.cerro).filter(Boolean))];
 function filtros(){
-  const antes=Object.fromEntries(new FormData($('#fil')));
-  const todos=n=>['Todos',...n].map(x=>`<option>${esc(x)}</option>`).join('');
-  $('#fil').innerHTML=`<input name="q" type="search" placeholder="Buscar texto">${pick('area','Área')}${pick('categoria','Categoría')}${pick('solicitante','Solicitante')}
-<label>Tipo<select name="tipo">${todos(lista('Tipo'))}</select></label><label>Prioridad<select name="prioridad">${todos(lista('Prioridad'))}</select></label>
-<label>Estado<select name="estado">${todos([...lista('Estado'),'En curso','Cerrado'])}</select></label><label>Resultado<select name="resultado">${todos(lista('Resultado'))}</select></label>
-<label>Cerrado por<select name="cerro">${todos(cerraron())}</select></label>
-<label>Desde<input type="date" name="ini"></label><label>Hasta<input type="date" name="fin"></label><button type="reset">Limpiar filtros</button>`;
-  Object.entries(antes).forEach(([k,v])=>{$('#fil').elements[k].value=v});
+  $('#fil').innerHTML=`<input name="q" type="search" placeholder="Área, solicitante, equipo o palabra">
+<label>Desde<input type="date" name="ini"></label><label>Hasta<input type="date" name="fin"></label>
+<menu><button type="reset">Limpiar</button><button class="p">Buscar</button></menu>`;
 }
 function abrir(html,botones,guardar){
   $('#f').innerHTML=html+'<menu><button value="x" formnovalidate>Cancelar</button>'+botones.map(([v,t])=>`<button class="p" value="${v}">${t}</button>`).join('')+'</menu>';
@@ -126,10 +120,10 @@ async function sync(){
     const ops=get('cola',[]);
     const res=await(await fetch(c.url,{method:'POST',body:JSON.stringify({key:c.key,ops})})).json();
     if(!res.ok)throw Error(res.error);
-    const clave=()=>JSON.stringify([data().listas,cerraron()]), previa=clave();
+    
     set('data',res);
     const resto=get('cola',[]).slice(ops.length);set('cola',resto);
-    if(clave()!==previa)filtros();
+    
     otra=resto.length>0;msg='✓ Al día';
   }catch(e){const nuevo=msg!=='Error';msg='Error';if(nuevo)alert('No se pudo sincronizar: '+e.message)}
   busy=false;render();if(otra)sync();
@@ -148,15 +142,18 @@ $('#add').onclick=()=>{
 $('#list').onclick=e=>{
   const id=e.target.closest('article')?.dataset.id;if(!id||tab!=='Pendiente')return;
   const {R,V}=estado(), r=R.find(x=>x.id===id), v=V.find(x=>x.solicitud===id&&!x.hasta);
-  const terminar=()=>abrir(`<h3>${esc(r.area)}</h3><textarea name="trabajo" rows="4" placeholder="Qué se hizo y qué falta" required></textarea>${sel('estado','Estado')}<small>Estado: se usa si queda pendiente.</small>${sel('resultado','Resultado')}<small>Resultado: se usa al cerrar.</small>`,
-    [['seguir','Queda pendiente'],['cerrar','Cerrar']],(d,b)=>{const t=ahora();encolar('terminar',{...d,id:v?v.id:uid(),solicitud:id,desde:v?v.desde:t,hasta:t,cerrar:b==='cerrar'})});
+  const terminar=()=>abrir(`<h3>${esc(r.area)}</h3><textarea name="trabajo" rows="4" placeholder="Qué se hizo y qué falta" required></textarea>`,
+    [['ok','Cerrar visita']],d=>{const t=ahora();setTimeout(()=>paso2(d.trabajo,t))});
+  const paso2=(trabajo,t)=>abrir('<h3>¿Cómo queda el trabajo?</h3>',[['seguir','Queda pendiente'],['cerrar','Resuelto']],(_,modo)=>setTimeout(()=>paso3(trabajo,t,modo)));
+  const paso3=(trabajo,t,modo)=>abrir(modo==='seguir'?`<h3>Queda pendiente</h3>${sel('estado','Estado','Motivo por el que queda pendiente')}`:`<h3>Resuelto</h3>${sel('resultado','Resultado')}`,
+    [['ok','Guardar']],d=>encolar('terminar',{...d,trabajo,id:v?v.id:uid(),solicitud:id,desde:v?v.desde:t,hasta:t,cerrar:modo==='cerrar'}));
   if(v)return terminar();
   abrir(`<h3>${esc(r.area)}</h3><p>${esc(r.problema)}</p>`,[['tomar','Tomar'],['ya','Resolver ya']],(d,b)=>{
     if(b==='tomar')encolar('tomar',{id:uid(),solicitud:id,desde:ahora()});else setTimeout(terminar);
   });
 };
 document.querySelector('nav').onclick=e=>{const t=e.target.dataset.t;if(t==='cfg')ajustes();else if(t){tab=t;render()}};
-$('#fil').oninput=render;$('#fil').onreset=()=>setTimeout(render);$('#fil').onsubmit=e=>e.preventDefault();
+$('#fil').onsubmit=e=>{e.preventDefault();F=Object.fromEntries(new FormData(e.target));render();$('details').open=false};$('#fil').onreset=()=>setTimeout(()=>{F={};render()});
 $('#st').onclick=()=>{msg='';sync()};addEventListener('online',sync);
 document.addEventListener('visibilitychange',()=>document.hidden||sync());
 setInterval(sync,60000);
