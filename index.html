@@ -20,6 +20,7 @@ nav button{flex:1;border:0}nav .on{background:var(--ac);color:#fff}
 dialog{width:min(94vw,500px);border:0;border-radius:16px;background:var(--bg);color:var(--tx)}
 menu{display:flex;gap:8px;padding:0;margin:0}menu button{flex:1}
 .dd{position:relative}.dd label{display:block}.ddl{position:absolute;left:0;right:0;top:100%;margin-top:-8px;max-height:38vh;overflow:auto;background:var(--card);border:1px solid #8886;border-radius:10px;z-index:5;box-shadow:0 6px 16px #0004}.ddl div{padding:12px;border-bottom:1px solid #8883}.ddl div:active{background:var(--ac);color:#fff}details{margin-bottom:8px}label{font-size:13px;color:var(--mu)}
+:root[data-t=light]{--bg:#eef3f4;--card:#fff;--tx:#16282e;--mu:#5b7077;--ac:#14485a;color-scheme:light}:root[data-t=dark]{--bg:#0f1b1f;--card:#1a2b31;--tx:#e8f0f2;--mu:#9bb0b7;--ac:#2b7d96;color-scheme:dark}
 </style></head><body>
 <header><h1>Soporte IT</h1><button id="st" class="p">Ajustes</button></header>
 <main><details><summary>Filtros y búsqueda</summary><form id="fil"></form></details><p id="cant"></p><div id="list"></div></main>
@@ -34,8 +35,9 @@ const uid=()=>'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,8),
 const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fecha=d=>d?new Date(d).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}):'';
 const plano=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const tema=()=>{const t=get('tema','auto');t==='auto'?delete document.documentElement.dataset.t:document.documentElement.dataset.t=t==='oscuro'?'dark':'light'};
 const data=()=>get('data',{listas:{},registros:[],visitas:[],notas:[]});
-const lista=n=>data().listas[n]||[];
+const lista=n=>{const b=[...(data().listas[n]||[])];get('cola',[]).forEach(({type,data:o})=>{if(type==='opcion'&&o.lista===n&&!b.some(x=>plano(x)===plano(o.valor)))b.push(o.valor)});return b};
 const sel=(name,n,t)=>`<label>${t||n}<select name="${name}">${lista(n).map(x=>`<option>${esc(x)}</option>`).join('')}</select></label>`;
 // campo con lista desplegable que filtra al escribir; solo acepta opciones de la lista
 const pick=(name,n,req)=>`<div class="dd"><label>${n}<input name="${name}" data-l="${n}" autocomplete="off" placeholder="Tocá y elegí, o escribí para buscar" ${req?'required':''}></label><div class="ddl" hidden></div></div>`;
@@ -129,8 +131,20 @@ async function sync(){
   busy=false;render();if(otra)sync();
 }
 function ajustes(){
-  const c=get('cfg',{});
-  abrir(`<h3>Ajustes</h3><input name="url" type="url" placeholder="URL del script (/exec)" value="${esc(c.url)}" required><input name="key" type="password" placeholder="Tu clave" value="${esc(c.key)}" required>`,[['ok','Guardar']],d=>{set('cfg',d);sync()});
+  const c=get('cfg',{}),t=get('tema','auto');
+  abrir(`<h3>Ajustes</h3><input name="url" type="url" placeholder="URL del script (/exec)" value="${esc(c.url)}" required><input name="key" type="password" placeholder="Tu clave" value="${esc(c.key)}" required>
+<label>Apariencia<select name="tema">${[['auto','Automática (como el celular)'],['claro','Clara'],['oscuro','Oscura']].map(([v,x])=>`<option value="${v}"${v===t?' selected':''}>${x}</option>`).join('')}</select></label>
+<button type="button" onclick="$('#dlg').close();setTimeout(()=>agregar())" style="width:100%;margin-bottom:10px">Agregar opciones a las listas</button>`,[['ok','Guardar']],d=>{set('cfg',{url:d.url,key:d.key});set('tema',d.tema);tema();sync()});
+}
+function agregar(l0,ok){
+  const ls=Object.keys(data().listas);
+  if(!ls.length)return alert('Primero sincronizá con internet para bajar las listas.');
+  abrir(`<h3>Agregar a una lista</h3>${ok?`<p>✓ Agregado: ${esc(ok)}</p>`:''}<label>Lista<select name="lista">${ls.map(x=>`<option${x===l0?' selected':''}>${esc(x)}</option>`).join('')}</select></label>
+<input name="valor" placeholder="Nueva opción" autocomplete="off" required>`,[['ok','Agregar']],d=>{
+    const v=d.valor.trim(), ya=lista(d.lista).some(x=>plano(x)===plano(v));
+    if(ya||(d.lista==='Estado'&&['en curso','cerrado'].includes(plano(v)))){alert(ya?'Esa opción ya existe.':'Ese nombre lo usa la app. Elegí otro.');return setTimeout(()=>agregar(d.lista))}
+    encolar('opcion',{id:uid(),lista:d.lista,valor:v});setTimeout(()=>agregar(d.lista,v));
+  });
 }
 $('#add').onclick=()=>{
   if(tab==='nota')return abrir('<h3>Nueva novedad</h3><textarea name="texto" rows="4" required></textarea>',[['ok','Guardar']],d=>encolar('nota',{...d,id:uid(),fecha:ahora()}));
@@ -158,5 +172,5 @@ $('#st').onclick=()=>{msg='';sync()};addEventListener('online',sync);
 document.addEventListener('visibilitychange',()=>document.hidden||sync());
 setInterval(sync,60000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
-filtros();render();get('cfg')?sync():ajustes();
+tema();filtros();render();get('cfg')?sync():ajustes();
 </script></body></html>
