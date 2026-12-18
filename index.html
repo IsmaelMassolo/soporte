@@ -1,0 +1,165 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Soporte IT</title><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<meta name="theme-color" content="#14485a">
+<style>
+:root{--bg:#eef3f4;--card:#fff;--tx:#16282e;--mu:#5b7077;--ac:#14485a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1b1f;--card:#1a2b31;--tx:#e8f0f2;--mu:#9bb0b7;--ac:#2b7d96;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:150px}
+header{position:sticky;top:0;background:var(--ac);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:20px;margin:0}main{padding:12px;max-width:600px;margin:auto}
+button,input,select,textarea{font:inherit;border-radius:10px;padding:12px;border:1px solid #8886;background:var(--card);color:var(--tx)}
+input,select,textarea{width:100%;margin-bottom:10px}
+.p{background:var(--ac);color:#fff;border:0}
+article{background:var(--card);border-radius:4px 14px 14px 4px;border-left:8px solid var(--ac);padding:12px;margin-bottom:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.Alta{border-color:#d64545}.Media{border-color:#e3a21a}.Baja{border-color:#2f9e68}
+small{color:var(--mu);display:block}h2{font-size:14px;color:var(--mu)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);padding:8px 8px calc(8px + env(safe-area-inset-bottom));gap:6px}
+nav button{flex:1;border:0}nav .on{background:var(--ac);color:#fff}
+#add{position:fixed;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));width:62px;height:62px;border-radius:50%;font-size:32px;padding:0}
+dialog{width:min(94vw,500px);border:0;border-radius:16px;background:var(--bg);color:var(--tx)}
+menu{display:flex;gap:8px;padding:0;margin:0}menu button{flex:1}
+.op button{margin:0 6px 6px 0}details{margin-bottom:8px}label{font-size:13px;color:var(--mu)}
+</style></head><body>
+<header><h1>Soporte IT</h1><button id="st" class="p">Ajustes</button></header>
+<main><details><summary>Filtros y búsqueda</summary><form id="fil"></form></details><p id="cant"></p><div id="list"></div></main>
+<button id="add" class="p" aria-label="Nuevo">+</button>
+<nav><button data-t="Pendiente">Pendientes</button><button data-t="Cerrado">Historial</button><button data-t="nota">Novedades</button><button data-t="cfg">Ajustes</button></nav>
+<dialog id="dlg"><form method="dialog" id="f"></form></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const get=(k,d)=>JSON.parse(localStorage.getItem(k))??d, set=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+let tab='Pendiente', busy=false, msg='';
+const uid=()=>'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,8), ahora=()=>new Date().toISOString();
+const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fecha=d=>d?new Date(d).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}):'';
+const plano=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const data=()=>get('data',{listas:{},registros:[],visitas:[],notas:[]});
+const lista=n=>data().listas[n]||[];
+const sel=(name,n)=>`<label>${n}<select name="${name}">${lista(n).map(x=>`<option>${esc(x)}</option>`).join('')}</select></label>`;
+// campo con buscador: solo acepta valores de la lista
+const pick=(name,n,req)=>`<label>${n}<input name="${name}" data-l="${n}" autocomplete="off" placeholder="Escribí para buscar" ${req?'required':''}></label><div class="op"></div>`;
+function sugerir(i){
+  const l=lista(i.dataset.l), q=plano(i.value), ok=l.includes(i.value);
+  i.setCustomValidity(!i.value||ok?'':'Elegí una opción de la lista');
+  i.parentElement.nextElementSibling.innerHTML=ok?'':l.filter(x=>plano(x).includes(q)).slice(0,8).map(x=>`<button type="button">${esc(x)}</button>`).join('');
+}
+document.addEventListener('input',e=>{if(e.target.dataset.l)sugerir(e.target)});
+document.addEventListener('focusin',e=>{if(e.target.dataset.l)sugerir(e.target)});
+document.addEventListener('click',e=>{
+  const c=e.target.closest('.op');if(!c||e.target.tagName!=='BUTTON')return;
+  const i=c.previousElementSibling.querySelector('input');i.value=e.target.textContent;sugerir(i);render();
+});
+
+function estado(){ // datos del Sheet + lo que falta enviar
+  const d=data(), R=d.registros.map(r=>({...r})), V=d.visitas.map(v=>({...v})), N=[...d.notas];
+  get('cola',[]).forEach(({type,data:o})=>{
+    if(type==='nota'){if(!N.some(x=>x.id===o.id))N.push(o);return}
+    if(type==='crear'){if(!R.some(x=>x.id===o.id))R.push({...o,estado:o.estado||'Pendiente'});return}
+    const r=R.find(x=>x.id===o.solicitud);if(!r)return;
+    let v=V.find(x=>x.id===o.id);if(!v)V.push(v={id:o.id,solicitud:r.id,desde:o.desde});
+    if(type==='tomar'){if(r.estado!=='Cerrado')r.estado='En curso';return}
+    Object.assign(v,{hasta:o.hasta,trabajo:o.trabajo,quedo:o.cerrar?o.resultado:o.estado});
+    if(r.estado==='Cerrado')return;
+    r.estado=o.cerrar?'Cerrado':o.estado;
+    if(o.cerrar)Object.assign(r,{solucion:o.trabajo,resultado:o.resultado,cerrado:o.hasta});
+  });
+  return {R,V,N};
+}
+function render(){
+  const {R,V,N}=estado(), n=get('cola',[]).length, f=Object.fromEntries(new FormData($('#fil')));
+  $('#st').textContent=n?`${n} por enviar`:msg||'Sincronizar';
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
+  const cuando=r=>tab==='nota'?r.fecha:tab==='Cerrado'?r.cerrado:r.recibido;
+  const pos=r=>lista('Prioridad').indexOf(r.prioridad);
+  let L=tab==='nota'?N:R.filter(r=>(r.estado==='Cerrado')===(tab==='Cerrado'));
+  L=L.filter(r=>{
+    const dia=new Date(cuando(r)).toLocaleDateString('sv');
+    return ['area','categoria','tipo','solicitante','estado','resultado','prioridad','cerro'].every(k=>tab==='nota'||!f[k]||f[k]==='Todos'||r[k]===f[k])
+      &&(!f.ini||dia>=f.ini)&&(!f.fin||dia<=f.fin)&&plano(Object.values(r).join(' ')).includes(plano(f.q||''));
+  });
+  L.sort((a,b)=>tab==='Pendiente'?pos(a)-pos(b)||new Date(a.recibido)-new Date(b.recibido):new Date(cuando(b))-new Date(cuando(a)));
+  $('#cant').textContent=`${L.length} registro(s)`;
+  let ult='';
+  const hs=(a,b)=>{const m=Math.round((new Date(b)-new Date(a))/60000);return m<60?m+' min':Math.floor(m/60)+' h '+m%60+' min'};
+  const quien=x=>x?' por '+esc(x):'';
+  $('#list').innerHTML=L.map(r=>{
+    let h='';const d=new Date(cuando(r)).toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+    if(tab!=='Pendiente'&&d!==ult)h=`<h2>${ult=d}</h2>`;
+    if(tab==='nota')return h+`<article>${esc(r.texto)}<small>${fecha(r.fecha)} ${esc(r.autor)}</small></article>`;
+    const vs=V.filter(v=>v.solicitud===r.id).sort((a,b)=>new Date(a.desde)-new Date(b.desde));
+    const vis=vs.map((v,i)=>`<small><b>Visita ${i+1}</b>${quien(v.tecnico)}: ${fecha(v.desde)} a ${v.hasta?fecha(v.hasta)+' ('+hs(v.desde,v.hasta)+')':'(en curso)'}
+${esc(v.trabajo)}${v.quedo?' → '+esc(v.quedo):''}</small>`).join('');
+    return h+`<article class="${['Alta','Media','Baja'][Math.min(pos(r),2)]||''}" data-id="${esc(r.id)}"><b>${esc(r.area)}</b>
+${esc(r.problema)}<small>Estado: ${esc(r.estado)}
+Tipo: ${esc(r.tipo)}
+Categoría: ${esc(r.categoria)}
+Prioridad: ${esc(r.prioridad)}
+Solicitante: ${esc(r.solicitante)||'sin dato'}${r.equipo?'\nEquipo: '+esc(r.equipo):''}
+Recibida ${fecha(r.recibido)}${quien(r.cargo)}</small>${vis}${r.cerrado?`<small><b>Cerrada ${fecha(r.cerrado)}${quien(r.cerro)}</b>
+Resultado: ${esc(r.resultado)}
+Solución: ${esc(r.solucion)}
+Tiempo desde el pedido: ${hs(r.recibido,r.cerrado)}</small>`:''}</article>`;
+  }).join('');
+}
+const cerraron=()=>[...new Set(data().registros.map(r=>r.cerro).filter(Boolean))];
+function filtros(){
+  const antes=Object.fromEntries(new FormData($('#fil')));
+  const todos=n=>['Todos',...n].map(x=>`<option>${esc(x)}</option>`).join('');
+  $('#fil').innerHTML=`<input name="q" type="search" placeholder="Buscar texto">${pick('area','Área')}${pick('categoria','Categoría')}${pick('solicitante','Solicitante')}
+<label>Tipo<select name="tipo">${todos(lista('Tipo'))}</select></label><label>Prioridad<select name="prioridad">${todos(lista('Prioridad'))}</select></label>
+<label>Estado<select name="estado">${todos([...lista('Estado'),'En curso','Cerrado'])}</select></label><label>Resultado<select name="resultado">${todos(lista('Resultado'))}</select></label>
+<label>Cerrado por<select name="cerro">${todos(cerraron())}</select></label>
+<label>Desde<input type="date" name="ini"></label><label>Hasta<input type="date" name="fin"></label><button type="reset">Limpiar filtros</button>`;
+  Object.entries(antes).forEach(([k,v])=>{$('#fil').elements[k].value=v});
+}
+function abrir(html,botones,guardar){
+  $('#f').innerHTML=html+'<menu><button value="x" formnovalidate>Cancelar</button>'+botones.map(([v,t])=>`<button class="p" value="${v}">${t}</button>`).join('')+'</menu>';
+  $('#f').onsubmit=e=>{const v=e.submitter?.value;if(v&&v!=='x')guardar(Object.fromEntries(new FormData(e.target)),v)};
+  $('#dlg').showModal();
+}
+function encolar(type,d){set('cola',[...get('cola',[]),{type,data:d}]);render();sync()}
+async function sync(){
+  const c=get('cfg');if(busy||!c||!navigator.onLine)return;
+  busy=true;let otra=false;
+  try{
+    const ops=get('cola',[]);
+    const res=await(await fetch(c.url,{method:'POST',body:JSON.stringify({key:c.key,ops})})).json();
+    if(!res.ok)throw Error(res.error);
+    const clave=()=>JSON.stringify([data().listas,cerraron()]), previa=clave();
+    set('data',res);
+    const resto=get('cola',[]).slice(ops.length);set('cola',resto);
+    if(clave()!==previa)filtros();
+    otra=resto.length>0;msg='✓ Al día';
+  }catch(e){const nuevo=msg!=='Error';msg='Error';if(nuevo)alert('No se pudo sincronizar: '+e.message)}
+  busy=false;render();if(otra)sync();
+}
+function ajustes(){
+  const c=get('cfg',{});
+  abrir(`<h3>Ajustes</h3><input name="url" type="url" placeholder="URL del script (/exec)" value="${esc(c.url)}" required><input name="key" type="password" placeholder="Tu clave" value="${esc(c.key)}" required>`,[['ok','Guardar']],d=>{set('cfg',d);sync()});
+}
+$('#add').onclick=()=>{
+  if(tab==='nota')return abrir('<h3>Nueva novedad</h3><textarea name="texto" rows="4" required></textarea>',[['ok','Guardar']],d=>encolar('nota',{...d,id:uid(),fecha:ahora()}));
+  if(!lista('Área').length)return alert('Primero sincronizá con internet para bajar las listas.');
+  abrir(`<h3>Nueva solicitud</h3>${pick('area','Área',1)}${pick('categoria','Categoría',1)}${pick('solicitante','Solicitante')}${sel('tipo','Tipo')}${sel('prioridad','Prioridad')}
+<input name="equipo" placeholder="Equipo (opcional)"><textarea name="problema" rows="3" placeholder="Problema" required></textarea>`,[['ok','Guardar']],d=>{tab='Pendiente';encolar('crear',{...d,id:uid(),recibido:ahora(),estado:lista('Estado')[0]})});
+  $('[name=prioridad]').selectedIndex=1;
+};
+$('#list').onclick=e=>{
+  const id=e.target.closest('article')?.dataset.id;if(!id||tab!=='Pendiente')return;
+  const {R,V}=estado(), r=R.find(x=>x.id===id), v=V.find(x=>x.solicitud===id&&!x.hasta);
+  const terminar=()=>abrir(`<h3>${esc(r.area)}</h3><textarea name="trabajo" rows="4" placeholder="Qué se hizo y qué falta" required></textarea>${sel('estado','Estado')}<small>Estado: se usa si queda pendiente.</small>${sel('resultado','Resultado')}<small>Resultado: se usa al cerrar.</small>`,
+    [['seguir','Queda pendiente'],['cerrar','Cerrar']],(d,b)=>{const t=ahora();encolar('terminar',{...d,id:v?v.id:uid(),solicitud:id,desde:v?v.desde:t,hasta:t,cerrar:b==='cerrar'})});
+  if(v)return terminar();
+  abrir(`<h3>${esc(r.area)}</h3><p>${esc(r.problema)}</p>`,[['tomar','Tomar'],['ya','Resolver ya']],(d,b)=>{
+    if(b==='tomar')encolar('tomar',{id:uid(),solicitud:id,desde:ahora()});else setTimeout(terminar);
+  });
+};
+document.querySelector('nav').onclick=e=>{const t=e.target.dataset.t;if(t==='cfg')ajustes();else if(t){tab=t;render()}};
+$('#fil').oninput=render;$('#fil').onreset=()=>setTimeout(render);$('#fil').onsubmit=e=>e.preventDefault();
+$('#st').onclick=()=>{msg='';sync()};addEventListener('online',sync);
+document.addEventListener('visibilitychange',()=>document.hidden||sync());
+setInterval(sync,60000);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+filtros();render();get('cfg')?sync():ajustes();
+</script></body></html>
